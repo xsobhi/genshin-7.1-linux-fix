@@ -6,7 +6,8 @@
 #   4. Cinnamon: fullscreen games bypass the compositor; bigger NVIDIA shader cache
 #   5. the Genshin entry in Heroic's per-game settings: dwproton + the environment variables
 #      (only once the game is installed in Heroic, so run this again after installing it)
-#   6. a "Genshin Impact" menu entry that starts it through scripts/genshin-launch.sh (.deb Heroic)
+#   6. "Genshin Impact" in the menu and on the desktop, with the game's icon, starting it through
+#      scripts/genshin-launch.sh (.deb Heroic)
 #
 #   ./setup.sh                 do everything (asks for your password for steps 1 and 3)
 #   DWPROTON_VERSION=dwproton-11.0-13 ./setup.sh   use a specific dwproton release
@@ -106,6 +107,23 @@ fi
 
 # --- 5. Heroic's settings for Genshin ------------------------------------------------------
 games_config=$HEROIC_CONFIG/GamesConfig/$APP_NAME.json
+installed=$HEROIC_CONFIG/legendaryConfig/legendary/installed.json
+if [[ ! -f "$games_config" ]] && grep -qs "\"$APP_NAME\"" "$installed"; then
+    # installed (or imported) in Heroic, but its settings were never opened: start from Heroic's defaults
+    mkdir -p "$(dirname "$games_config")"
+    python3 - "$games_config" "$HEROIC_CONFIG/config.json" "$APP_NAME" <<'PY'
+import json, os, sys
+path, heroic_config, app = sys.argv[1:]
+try:
+    defaults = json.load(open(heroic_config)).get("defaultSettings", {})
+except (OSError, ValueError):
+    defaults = {}
+prefixes = defaults.get("defaultWinePrefix") or os.path.expanduser("~/Games/Heroic/Prefixes")
+game = {k: v for k, v in defaults.items() if k not in ("defaultInstallPath", "defaultWinePrefix", "defaultSteamPath")}
+game["winePrefix"] = os.path.join(prefixes, "Genshin Impact")
+json.dump({app: game, "version": "v0", "explicit": True}, open(path, "w"), indent=2)
+PY
+fi
 if [[ -f "$games_config" ]]; then
     cp "$games_config" "$games_config.bak"
     python3 - "$games_config" "$DWPROTON/proton" "$version" <<'PY'
@@ -127,7 +145,7 @@ with open(path, "w") as f:
     json.dump(cfg, f, indent=2)
 PY
     say "Heroic: Genshin set to $version with the environment variables (old settings: $games_config.bak)"
-    [[ -e /proc/driver/nvidia/version ]] && command -v prime-select >/dev/null &&
+    command -v prime-select >/dev/null &&
         [[ "$(prime-select query)" == on-demand ]] &&
         python3 - "$games_config" <<'PY'
 import json, sys
@@ -142,20 +160,47 @@ else
 fi
 
 # --- 6. menu entry ---------------------------------------------------------------------------
-apps=${XDG_DATA_HOME:-$HOME/.local/share}/applications
+data=${XDG_DATA_HOME:-$HOME/.local/share}
+icon=heroic
+# the game's own icon, taken from GenshinImpact.exe (needs icoutils)
+install_path=$(python3 -c '
+import json, sys
+try: print(json.load(open(sys.argv[1]))[sys.argv[2]]["install_path"])
+except Exception: pass' "$installed" "$APP_NAME")
+exe="$install_path/games/Genshin Impact game/GenshinImpact.exe"
+if [[ -n "$install_path" && -f "$exe" ]]; then
+    command -v wrestool >/dev/null || { command -v apt-get >/dev/null && sudo apt-get install -y -qq icoutils >/dev/null; } || true
+    if command -v wrestool >/dev/null && wrestool -x -t 14 "$exe" -o "$tmp" 2>/dev/null &&
+        icotool -x -o "$tmp" "$tmp"/*.ico 2>/dev/null; then
+        for size in 48 64 128 256; do
+            for png in "$tmp"/*_${size}x${size}x32.png; do
+                [[ -f "$png" ]] && install -Dm644 "$png" "$data/icons/hicolor/${size}x${size}/apps/genshin-impact.png"
+            done
+        done
+        [[ -f "$data/icons/hicolor/256x256/apps/genshin-impact.png" ]] && icon=genshin-impact
+        gtk-update-icon-cache -q "$data/icons/hicolor" 2>/dev/null || true
+    fi
+fi
 if [[ "$(heroic_bin)" == /opt/Heroic/heroic ]]; then
-    mkdir -p "$apps"
-    cat > "$apps/genshin-impact-heroic.desktop" <<EOF
+    mkdir -p "$data/applications"
+    entry=$data/applications/genshin-impact-heroic.desktop
+    cat > "$entry" <<EOF
 [Desktop Entry]
 Type=Application
 Name=Genshin Impact
 Comment=Start Genshin Impact through Heroic (waits until Heroic is online)
 Exec="$REPO/scripts/genshin-launch.sh"
-Icon=heroic
+Icon=$icon
 Terminal=false
 Categories=Game;
 EOF
     say "Menu entry: Genshin Impact (starts it through scripts/genshin-launch.sh)"
+    desktop=$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME/Desktop")
+    if [[ -d "$desktop" ]]; then
+        install -m 755 "$entry" "$desktop/genshin-impact.desktop"
+        gio set "$desktop/genshin-impact.desktop" metadata::trusted true 2>/dev/null || true
+        say "Desktop shortcut: $desktop/genshin-impact.desktop"
+    fi
 fi
 
 echo

@@ -25,15 +25,23 @@ Steam, Steam's Proton, or the After Effects Wine from [after-effects-linux](http
    ./setup.sh
    ```
    It installs Heroic (if missing), downloads the latest dwproton into Heroic's Proton folder (checksum
-   verified), turns on NTSync, sets the Cinnamon and NVIDIA shader-cache tweaks, and adds a
-   **Genshin Impact** menu entry. It asks for your password once (Heroic and NTSync).
+   verified), turns on NTSync, and sets the Cinnamon and NVIDIA shader-cache tweaks. It asks for your
+   password once (Heroic and NTSync).
    Use a specific dwproton with `DWPROTON_VERSION=dwproton-11.0-13 ./setup.sh`.
 3. **Open Heroic**, sign in to your **Epic Games** account (*Log in* → Epic Games), find **Genshin Impact** in
    the library (claim it free on the Epic store first if it isn't there) and **Install** it. Pick
    *dwproton* as the Wine version if Heroic asks. The download is large (~100 GB with all voice packs).
+   **Already installed from Windows** (e.g. on an NTFS games drive)? Don't add it with *Add Game*: a manual
+   entry starts `launcher_epic.exe` without your Epic login, so HoYoPlay hangs. Use the game's page in the
+   Epic library → **Import Game** and pick the `GenshinImpact` folder (the one with `launcher_epic.exe`);
+   nothing is downloaded again. Make the drive mount at boot first (see
+   [Game on a second disk](#game-on-a-second-disk-game-is-not-available); for NTFS use `ntfs-3g` and add
+   `uid=1000,gid=1000,windows_names` to the options).
 4. **Run `./setup.sh` again** once the game is installed: now it writes Genshin's Heroic settings
-   (dwproton and the environment variables in the table below). Your old settings are kept as `.bak`.
-5. **Start the game** from the **Genshin Impact** menu entry (it waits until Heroic is online, see
+   (dwproton, the environment variables in the table below, its own Wine prefix, the NVIDIA GPU on hybrid
+   laptops) and puts **Genshin Impact** in the menu and on the desktop with the game's icon. Your old settings
+   are kept as `.bak`.
+5. **Start the game** from the **Genshin Impact** desktop icon or menu entry (it waits until Heroic is online, see
    [the launch race](#heroic-launch-race-hoyoplay-never-opens)). HoYoPlay opens; press *Start Game*.
 6. **Still closing after ~2 s?** Run `scripts/check-dispatch-latency.sh`, then check
    `games/Genshin Impact game/driverError.log` and the sections below.
