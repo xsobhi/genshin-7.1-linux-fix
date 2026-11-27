@@ -1,8 +1,8 @@
 {
   "41869934302e4b8cafac2d3c0e7c293d": {
     "wineVersion": {
-      "bin": "/home/YOUR_USER/.config/heroic/tools/proton/dwproton-11.0-13-x86_64/proton",
-      "name": "Proton - dwproton-11.0-13-x86_64",
+      "bin": "/home/YOUR_USER/.config/heroic/tools/proton/dwproton-11.0-17-x86_64/proton",
+      "name": "Proton - dwproton-11.0-17-x86_64",
       "type": "proton"
     },
     "winePrefix": "/home/YOUR_USER/Games/Heroic/Prefixes/default/Genshin Impact",

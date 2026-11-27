@@ -11,6 +11,55 @@ work, and the setup that finally runs it — plus a few performance fixes.
 Tested on: Linux Mint 22.3 (Cinnamon, X11), kernel 7.0, MSI Katana 15 (i7-13620H + RTX 4060 Laptop,
 NVIDIA 595 open driver, PRIME on-demand), Heroic 2.22.3, game 7.1.0 (Epic channel, `cps=pcseaepic`).
 
+## Quick setup (step by step)
+
+This runs through **Heroic Games Launcher** (Epic version of the game) with **dwproton**. It does *not* use
+Steam, Steam's Proton, or the After Effects Wine from [after-effects-linux](https://github.com/xsobhi/after-effects-linux).
+
+1. **NVIDIA driver** (NVIDIA laptops/PCs): a fresh Linux Mint uses `nouveau`, which can't run the game well.
+   Open **Driver Manager**, pick the recommended `nvidia-driver-…-open`, and restart. Check with `nvidia-smi`.
+2. **Get this repo and run the setup script:**
+   ```sh
+   git clone https://github.com/xsobhi/genshin-7.1-linux-fix.git
+   cd genshin-7.1-linux-fix
+   ./setup.sh
+   ```
+   It installs Heroic (if missing), downloads the latest dwproton into Heroic's Proton folder (checksum
+   verified), turns on NTSync, sets the Cinnamon and NVIDIA shader-cache tweaks, and adds a
+   **Genshin Impact** menu entry. It asks for your password once (Heroic and NTSync).
+   Use a specific dwproton with `DWPROTON_VERSION=dwproton-11.0-13 ./setup.sh`.
+3. **Open Heroic**, sign in to your **Epic Games** account (*Log in* → Epic Games), find **Genshin Impact** in
+   the library (claim it free on the Epic store first if it isn't there) and **Install** it. Pick
+   *dwproton* as the Wine version if Heroic asks. The download is large (~100 GB with all voice packs).
+4. **Run `./setup.sh` again** once the game is installed: now it writes Genshin's Heroic settings
+   (dwproton and the environment variables in the table below). Your old settings are kept as `.bak`.
+5. **Start the game** from the **Genshin Impact** menu entry (it waits until Heroic is online, see
+   [the launch race](#heroic-launch-race-hoyoplay-never-opens)). HoYoPlay opens; press *Start Game*.
+6. **Still closing after ~2 s?** Run `scripts/check-dispatch-latency.sh`, then check
+   `games/Genshin Impact game/driverError.log` and the sections below.
+
+Doing it by hand instead: install Heroic, extract dwproton into `~/.config/heroic/tools/proton/`, select it in
+Heroic → Genshin → **Settings → Wine**, add the four variables under **Settings → Advanced → Environment
+Variables**, and follow [Performance fixes](#performance-fixes-lag-map-tiles-not-loading-fps-drops).
+
+### Checking the settings
+
+- Heroic → Genshin → Settings → **Wine**: Wine version is `Proton - dwproton-…`.
+- Settings → **Advanced → Environment Variables**: `WINE_ENABLE_TIMEOUT_FIX=1`, `UMU_USE_STEAM=1`,
+  `WINE_DISABLE_VULKAN_OPWR=1`, `PROTON_USE_XALIA=0`.
+- Settings → **Other**: *Use Dedicated Graphics Card* on (hybrid laptops in *on-demand* mode).
+- `ls /dev/ntsync` exists.
+
+### Common problems
+
+| Problem | Fix |
+|---|---|
+| Game closes ~2 s after *Start Game*, `driverError.log`: `initDriver Failed: Error [4,1114,0]` | The environment variables aren't applied, or the Wine version isn't dwproton: see *Checking the settings* |
+| `Error [4,643,0]` | `UMU_USE_STEAM=1` missing or UMU disabled in Heroic (`disableUMU` must be off) |
+| HoYoPlay never opens | Started from a `heroic://` link before Heroic was online: use the menu entry / `scripts/genshin-launch.sh` |
+| "Game is not available" in Heroic | The game's folder (e.g. a second disk) isn't mounted: see [Game on a second disk](#game-on-a-second-disk-game-is-not-available) |
+| Low FPS, map tiles load slowly | NTSync not on (`ls /dev/ntsync`), the game running on the Intel GPU, or battery power-saving: plug in |
+
 ---
 
 ## Symptom
@@ -75,8 +124,9 @@ If the total is comfortably under ~0.9 s, you probably don't need the timeout fi
 
 ## The setup that works
 
-**Runner:** [dwproton](https://dawn.wine/dawn-winery/dwproton) `dwproton-11.0-13` (a Proton fork for these
-games; verify the `.sha512sum` from the release page). It contains the `ws2_32` timeout patch and runs
+**Runner:** [dwproton](https://dawn.wine/dawn-winery/dwproton) (a Proton fork for these games; first tested with
+`dwproton-11.0-13`, `11.0-17` still contains the same patches; verify the `.sha512sum` from the release page,
+`setup.sh` does). It contains the `ws2_32` timeout patch and runs
 the game inside the Proton/Steam environment.
 
 **Environment variables** (Heroic → Genshin → Settings → Advanced → Environment Variables):
