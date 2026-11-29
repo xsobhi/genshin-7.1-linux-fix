@@ -4,7 +4,7 @@
 #   2. dwproton (checksum-verified) into Heroic's Proton folder
 #   3. NTSync kernel module, loaded now and at every boot
 #   4. Cinnamon: fullscreen games bypass the compositor; bigger NVIDIA shader cache;
-#      vm.swappiness=10 (keeps the game out of swap); "performance" power profile
+#      zram compressed swap + swappiness (keeps the game out of disk swap); "performance" power profile
 #   5. the Genshin entry in Heroic's per-game settings: dwproton + the environment variables
 #      (only once the game is installed in Heroic, so run this again after installing it)
 #   6. "Genshin Impact" in the menu and on the desktop, with the game's icon, starting it through
@@ -105,12 +105,20 @@ if [[ ! -f "$envd/nvidia-shader-cache.conf" ]]; then
         > "$envd/nvidia-shader-cache.conf"
     say "NVIDIA shader cache: 10 GB (from your next login)"
 fi
-# Default swappiness (60) swaps the game's own memory out to keep page cache for the asset files
-# it streams; reading it back makes the game hitch. 10 keeps it in RAM.
-if [[ "$(cat /proc/sys/vm/swappiness)" -gt 10 ]] || [[ ! -f /etc/sysctl.d/99-genshin-swappiness.conf ]]; then
+# Swap: Linux's default (swappiness 60, disk swap) swapped the game's own memory out to disk to keep page
+# cache for the asset files it streams; reading it back makes the game hitch. Like Windows' memory
+# compression, a zram device (compressed swap in RAM) takes idle app memory (Discord, browser) first and reads
+# back in microseconds. Without zram the baseline is swappiness 10; the zram service raises it to 100 while up.
+if [[ ! -f /etc/sysctl.d/99-genshin-swappiness.conf ]]; then
     echo 'vm.swappiness=10' | sudo tee /etc/sysctl.d/99-genshin-swappiness.conf >/dev/null
     sudo sysctl -q -w vm.swappiness=10
-    say "vm.swappiness: 10 (now and at every boot)"
+    say "vm.swappiness: 10 (baseline, now and at every boot)"
+fi
+if modinfo zram >/dev/null 2>&1 && ! cmp -s system/zram-swap.service /etc/systemd/system/zram-swap.service; then
+    sudo install -m644 system/zram-swap.service /etc/systemd/system/zram-swap.service
+    sudo systemctl daemon-reload
+    sudo systemctl enable --now zram-swap.service
+    say "zram: 8 GB compressed swap in RAM, used before disk swap (now and at every boot)"
 fi
 # "balanced" lets idle cores drop to 400 MHz and keeps the CPU's energy preference low (power-profiles-daemon
 # remembers the choice across reboots; undo with: powerprofilesctl set balanced)

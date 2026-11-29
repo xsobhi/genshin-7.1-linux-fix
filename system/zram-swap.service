@@ -1,0 +1,21 @@
+[Unit]
+Description=Compressed swap in RAM (zram, zstd) - keeps idle apps in RAM instead of disk swap
+After=systemd-sysctl.service
+ConditionPathExists=!/dev/zram0
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/sbin/modprobe zram num_devices=1
+ExecStart=/usr/sbin/zramctl /dev/zram0 --algorithm zstd --size 8G
+ExecStart=/usr/sbin/mkswap -q /dev/zram0
+ExecStart=/usr/sbin/swapon -p 100 /dev/zram0
+# zram swap is cheap to read back, so let the kernel compress idle app memory instead of dropping
+# the game's file cache. Only while zram is up; the disk-swap fallback stays at swappiness 10.
+ExecStartPost=/usr/sbin/sysctl -q -w vm.swappiness=100 vm.page-cluster=0
+ExecStop=/usr/sbin/swapoff /dev/zram0
+ExecStop=/usr/sbin/sysctl -q -w vm.swappiness=10 vm.page-cluster=3
+ExecStop=/usr/sbin/zramctl --reset /dev/zram0
+
+[Install]
+WantedBy=multi-user.target
