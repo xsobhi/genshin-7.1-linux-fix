@@ -25,8 +25,8 @@ Steam, Steam's Proton, or the After Effects Wine from [after-effects-linux](http
    ./setup.sh
    ```
    It installs Heroic (if missing), downloads the latest dwproton into Heroic's Proton folder (checksum
-   verified), turns on NTSync, and sets the Cinnamon and NVIDIA shader-cache tweaks. It asks for your
-   password once (Heroic and NTSync).
+   verified), turns on NTSync, and sets the Cinnamon, NVIDIA shader-cache, swappiness and power-profile tweaks. It asks for your
+   password once (Heroic, NTSync and swappiness).
    Use a specific dwproton with `DWPROTON_VERSION=dwproton-11.0-13 ./setup.sh`.
 3. **Open Heroic**, sign in to your **Epic Games** account (*Log in* → Epic Games), find **Genshin Impact** in
    the library (claim it free on the Epic store first if it isn't there) and **Install** it. Pick
@@ -67,6 +67,7 @@ Variables**, and follow [Performance fixes](#performance-fixes-lag-map-tiles-not
 | HoYoPlay never opens | Started from a `heroic://` link before Heroic was online: use the menu entry / `scripts/genshin-launch.sh` |
 | "Game is not available" in Heroic | The game's folder (e.g. a second disk) isn't mounted: see [Game on a second disk](#game-on-a-second-disk-game-is-not-available) |
 | Low FPS, map tiles load slowly | NTSync not on (`ls /dev/ntsync`), the game running on the Intel GPU, or battery power-saving: plug in |
+| Short random freezes while exploring | The game is being swapped out: `vm.swappiness=10`, see [Performance fixes](#performance-fixes-lag-map-tiles-not-loading-fps-drops) |
 
 ---
 
@@ -194,6 +195,21 @@ Also make sure no custom early-boot service is ordered `After=local-fs.target` *
    ```
 4. **CPU thermals** — remaining FPS dips on this laptop were the CPU sitting at 90–95 °C and throttling
    (GPU only ~35 % busy). Max fans (MSI Cooler Boost via the `msi-ec` driver) raised average CPU clocks ~8 %.
+5. **Swap hitches — `vm.swappiness=10`** — short random freezes while exploring. With the default
+   swappiness (60) and 16 GB RAM, Linux swapped ~2.8 GB out during 6 minutes of play (bursts of
+   100–380 MB/s), ~950 MB of it the game's own memory, even with ~5 GB "available": the kernel preferred
+   keeping page cache for the asset files the game streams. Reading those pages back stalls the game.
+   Windows doesn't do this, which is why the same laptop is smooth there.
+   ```sh
+   echo 'vm.swappiness=10' | sudo tee /etc/sysctl.d/99-genshin-swappiness.conf
+   sudo sysctl -w vm.swappiness=10
+   ```
+   Closing big background apps (Discord ~1.1 GB, browser) helps too.
+6. **Performance power profile** — on `balanced` (MSI "comfort" mode) idle cores fall to 400 MHz and the CPU's
+   energy preference is `balance_performance`. `powerprofilesctl set performance` (kept across reboots; the
+   launch script also sets it, skip with `GENSHIN_KEEP_POWER_PROFILE=1`). Watch temperatures: the CPU already
+   reaches ~93 °C here, so Cooler Boost (`echo on | sudo tee /sys/devices/platform/msi-ec/cooler_boost`) is
+   worth it if you don't mind the fan noise.
 
 ## Risk — please read
 

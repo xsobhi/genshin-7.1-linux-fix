@@ -32,5 +32,9 @@ for _ in $(seq 1 60); do
     grep -q 'Connectivity: online' "$LOG" 2>/dev/null && break
     sleep 1
 done
+# CPU at full speed while playing (no-op without power-profiles-daemon; GENSHIN_KEEP_POWER_PROFILE=1 skips it)
+if [ -z "$GENSHIN_KEEP_POWER_PROFILE" ] && command -v powerprofilesctl >/dev/null; then
+    powerprofilesctl set performance 2>/dev/null || true
+fi
 sleep 3
 xdg-open "$URL"

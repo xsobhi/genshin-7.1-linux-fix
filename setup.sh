@@ -3,13 +3,14 @@
 #   1. Heroic Games Launcher (.deb from its GitHub releases), if it isn't installed
 #   2. dwproton (checksum-verified) into Heroic's Proton folder
 #   3. NTSync kernel module, loaded now and at every boot
-#   4. Cinnamon: fullscreen games bypass the compositor; bigger NVIDIA shader cache
+#   4. Cinnamon: fullscreen games bypass the compositor; bigger NVIDIA shader cache;
+#      vm.swappiness=10 (keeps the game out of swap); "performance" power profile
 #   5. the Genshin entry in Heroic's per-game settings: dwproton + the environment variables
 #      (only once the game is installed in Heroic, so run this again after installing it)
 #   6. "Genshin Impact" in the menu and on the desktop, with the game's icon, starting it through
 #      scripts/genshin-launch.sh (.deb Heroic)
 #
-#   ./setup.sh                 do everything (asks for your password for steps 1 and 3)
+#   ./setup.sh                 do everything (asks for your password for steps 1, 3 and 4)
 #   DWPROTON_VERSION=dwproton-11.0-13 ./setup.sh   use a specific dwproton release
 # Safe to run again: finished steps are skipped.
 set -euo pipefail
@@ -103,6 +104,18 @@ if [[ ! -f "$envd/nvidia-shader-cache.conf" ]]; then
     printf '__GL_SHADER_DISK_CACHE_SIZE=10737418240\n__GL_SHADER_DISK_CACHE_SKIP_CLEANUP=1\n' \
         > "$envd/nvidia-shader-cache.conf"
     say "NVIDIA shader cache: 10 GB (from your next login)"
+fi
+# Default swappiness (60) swaps the game's own memory out to keep page cache for the asset files
+# it streams; reading it back makes the game hitch. 10 keeps it in RAM.
+if [[ "$(cat /proc/sys/vm/swappiness)" -gt 10 ]] || [[ ! -f /etc/sysctl.d/99-genshin-swappiness.conf ]]; then
+    echo 'vm.swappiness=10' | sudo tee /etc/sysctl.d/99-genshin-swappiness.conf >/dev/null
+    sudo sysctl -q -w vm.swappiness=10
+    say "vm.swappiness: 10 (now and at every boot)"
+fi
+# "balanced" lets idle cores drop to 400 MHz and keeps the CPU's energy preference low (power-profiles-daemon
+# remembers the choice across reboots; undo with: powerprofilesctl set balanced)
+if command -v powerprofilesctl >/dev/null && [[ "$(powerprofilesctl get 2>/dev/null)" != performance ]]; then
+    powerprofilesctl set performance 2>/dev/null && say "Power profile: performance"
 fi
 
 # --- 5. Heroic's settings for Genshin ------------------------------------------------------
