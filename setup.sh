@@ -4,7 +4,8 @@
 #   2. dwproton (checksum-verified) into Heroic's Proton folder
 #   3. NTSync kernel module, loaded now and at every boot
 #   4. Cinnamon: fullscreen games bypass the compositor; bigger NVIDIA shader cache;
-#      zram compressed swap + swappiness (keeps the game out of disk swap); "performance" power profile
+#      zram compressed swap + swappiness (keeps the game out of disk swap); earlier background reclaim and
+#      MemoryLow for the game's cgroup (keeps the game's own memory out of swap); "performance" power profile
 #   5. the Genshin entry in Heroic's per-game settings: dwproton + the environment variables
 #      (only once the game is installed in Heroic, so run this again after installing it)
 #   6. "Genshin Impact" in the menu and on the desktop, with the game's icon, starting it through
@@ -114,6 +115,36 @@ if [[ ! -f /etc/sysctl.d/99-genshin-swappiness.conf ]]; then
     sudo sysctl -q -w vm.swappiness=10
     say "vm.swappiness: 10 (baseline, now and at every boot)"
 fi
+# kswapd starts reclaiming at 2 % free memory instead of 0.1 %, so the game's threads don't have to stop and
+# reclaim memory themselves (direct reclaim) when it streams a new area
+if [[ ! -f /etc/sysctl.d/99-genshin-reclaim.conf ]]; then
+    echo 'vm.watermark_scale_factor=200' | sudo tee /etc/sysctl.d/99-genshin-reclaim.conf >/dev/null
+    sudo sysctl -q -w vm.watermark_scale_factor=200
+    say "vm.watermark_scale_factor: 200 (background reclaim starts earlier, now and at every boot)"
+fi
+# memory.low on the game's cgroup (scripts/protect-game-memory.sh, run by the launch script) only counts if every
+# parent cgroup has at least that much protection too; they all default to 0. Half of RAM, at most 8 GB.
+mem_low=$(awk '/MemTotal/{h=int($2/1024/1024/2); print (h < 8 ? h : 8) "G"}' /proc/meminfo)
+memlow_conf() { printf '# Genshin: let the game cgroup'"'"'s memory.low take effect (genshin-7.1-linux-fix)\n[%s]\nMemoryLow=%s\n' "$1" "$mem_low"; }
+if ! grep -qs "MemoryLow=$mem_low" /etc/systemd/system/user@.service.d/50-genshin-memory.conf; then
+    for unit in user.slice:Slice user-.slice:Slice user@.service:Service; do
+        sudo mkdir -p "/etc/systemd/system/${unit%%:*}.d"
+        memlow_conf "${unit##*:}" | sudo tee "/etc/systemd/system/${unit%%:*}.d/50-genshin-memory.conf" >/dev/null
+    done
+    sudo systemctl daemon-reload
+    sudo systemctl set-property --runtime user.slice MemoryLow="$mem_low"
+    sudo systemctl set-property --runtime "user-$(id -u).slice" MemoryLow="$mem_low"
+    sudo systemctl set-property --runtime "user@$(id -u).service" MemoryLow="$mem_low"
+    say "Memory protection for the game's cgroup: $mem_low (system part)"
+fi
+user_units=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user
+if ! grep -qs "MemoryLow=$mem_low" "$user_units/app.slice.d/50-genshin-memory.conf"; then
+    mkdir -p "$user_units/app.slice.d"
+    memlow_conf Slice > "$user_units/app.slice.d/50-genshin-memory.conf"
+    systemctl --user daemon-reload
+    systemctl --user set-property --runtime app.slice MemoryLow="$mem_low"
+    say "Memory protection for the game's cgroup: $mem_low (user part)"
+fi
 if modinfo zram >/dev/null 2>&1 && ! cmp -s system/zram-swap.service /etc/systemd/system/zram-swap.service; then
     sudo install -m644 system/zram-swap.service /etc/systemd/system/zram-swap.service
     sudo systemctl daemon-reload
@@ -158,7 +189,9 @@ game["wineVersion"] = {"bin": proton, "name": f"Proton - {version}-x86_64", "typ
 game.update({"disableUMU": False, "autoInstallDxvk": True, "autoInstallVkd3d": True,
              "enableEsync": True, "enableFsync": True})
 want = {"WINE_ENABLE_TIMEOUT_FIX": "1", "UMU_USE_STEAM": "1",
-        "WINE_DISABLE_VULKAN_OPWR": "1", "PROTON_USE_XALIA": "0"}
+        "WINE_DISABLE_VULKAN_OPWR": "1", "PROTON_USE_XALIA": "0",
+        # environment.d isn't read by every desktop session (not by Cinnamon on LightDM), so set them here too
+        "__GL_SHADER_DISK_CACHE_SIZE": "10737418240", "__GL_SHADER_DISK_CACHE_SKIP_CLEANUP": "1"}
 env = [e for e in game.get("enviromentOptions", []) if e.get("key") not in want]
 env += [{"key": k, "value": v} for k, v in want.items()]
 game["enviromentOptions"] = env  # (sic: Heroic's own spelling)

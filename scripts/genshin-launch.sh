@@ -36,5 +36,16 @@ done
 if [ -z "$GENSHIN_KEEP_POWER_PROFILE" ] && command -v powerprofilesctl >/dev/null; then
     powerprofilesctl set performance 2>/dev/null || true
 fi
+HERE=$(dirname "$(readlink -f "$0")")
+# 100 % display scaling while playing, restored when the game and launcher have exited
+# (see scripts/display-scale.sh; GENSHIN_KEEP_SCALING=1 skips it)
+if [ -z "$GENSHIN_KEEP_SCALING" ] && "$HERE/display-scale.sh" off; then
+    setsid bash -c '
+        for _ in $(seq 1 600); do pgrep -f "GenshinImpact\.exe|launcher_epic\.exe" >/dev/null && break; sleep 1; done
+        while pgrep -f "GenshinImpact\.exe|launcher_epic\.exe" >/dev/null; do sleep 5; done
+        "$0/display-scale.sh" restore' "$HERE" >/dev/null 2>&1 < /dev/null &
+fi
 sleep 3
 xdg-open "$URL"
+# keep the game's memory out of swap once it's running (see scripts/protect-game-memory.sh)
+setsid "$HERE/protect-game-memory.sh" >/dev/null 2>&1 < /dev/null &

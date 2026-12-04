@@ -68,6 +68,7 @@ Variables**, and follow [Performance fixes](#performance-fixes-lag-map-tiles-not
 | "Game is not available" in Heroic | The game's folder (e.g. a second disk) isn't mounted: see [Game on a second disk](#game-on-a-second-disk-game-is-not-available) |
 | Low FPS, map tiles load slowly | NTSync not on (`ls /dev/ntsync`), the game running on the Intel GPU, or battery power-saving: plug in |
 | Short random freezes while exploring | The game is being swapped out to disk: zram, see [Performance fixes](#performance-fixes-lag-map-tiles-not-loading-fps-drops) |
+| FPS drops when entering new areas | The game's own memory is swapped out: `MemoryLow` (`setup.sh`, item 7 of [Performance fixes](#performance-fixes-lag-map-tiles-not-loading-fps-drops)); first-time shader compiles go away on the second visit |
 
 ---
 
@@ -193,6 +194,10 @@ Also make sure no custom early-boot service is ordered `After=local-fs.target` *
    __GL_SHADER_DISK_CACHE_SIZE=10737418240
    __GL_SHADER_DISK_CACHE_SKIP_CLEANUP=1
    ```
+   Not every session reads `environment.d` (Cinnamon on LightDM doesn't: the variables never reached the game),
+   so `setup.sh` also adds both to Genshin's Heroic environment variables. Shader compiles still cause a few
+   hitches the first time you see a new area or effect (DXVK's shader threads jumped to 35–58 % CPU in those
+   bursts); the compiled shaders are cached in `~/.cache/nvidia/GLCache`, so a second visit is smooth.
 4. **CPU thermals** — remaining FPS dips on this laptop were the CPU sitting at 90–95 °C and throttling
    (GPU only ~35 % busy). Max fans (MSI Cooler Boost via the `msi-ec` driver) raised average CPU clocks ~8 %.
 5. **Swap hitches — zram** — short random freezes while exploring. With the default swappiness (60) and
@@ -215,6 +220,60 @@ Also make sure no custom early-boot service is ordered `After=local-fs.target` *
    launch script also sets it, skip with `GENSHIN_KEEP_POWER_PROFILE=1`). Watch temperatures: the CPU already
    reaches ~93 °C here, so Cooler Boost (`echo on | sudo tee /sys/devices/platform/msi-ec/cooler_boost`) is
    worth it if you don't mind the fan noise.
+7. **FPS drops in new areas — keep the game's memory out of swap.** zram (5.) made swapping cheap, but with
+   `vm.swappiness=100` the kernel swapped the *game's own* memory too: 1.2 GB of it was in zram after 6 minutes,
+   while ~4.7 GB stayed "available". Entering a new area, the game had to fault that back in while loading the
+   new assets, and its threads stopped to reclaim memory themselves (direct reclaim). Seconds with a stutter had
+   12x the swap-ins and 25x the direct reclaim of smooth seconds; shader compiles explained only a few bursts.
+   Two fixes, both in `setup.sh`:
+   - **`MemoryLow` on the game's cgroup**: the kernel reclaims from everything else (browser, Discord, caches)
+     before touching the game's memory, file cache included. [`scripts/protect-game-memory.sh`](scripts/protect-game-memory.sh)
+     sets it on the game's systemd scope once it starts (the launch script runs it). The kernel caps a cgroup's
+     protection at its parents' protection and those default to 0, so the first attempt did **nothing**;
+     `setup.sh` gives `user.slice`, `user-<uid>.slice`, `user@<uid>.service` and the user's `app.slice` the same
+     `MemoryLow` (half of RAM, at most 8 GB) through systemd drop-ins. Check that it works:
+     `grep low /sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/app.slice/app-heroic-*.scope/memory.events`
+     counts the times reclaim skipped the game.
+   - **`vm.watermark_scale_factor=200`** (`/etc/sysctl.d/99-genshin-reclaim.conf`): background reclaim (kswapd)
+     starts at 2 % free instead of 0.1 %, so the game's threads rarely have to do it themselves.
+
+   Measured over ~7 minutes each, same machine, normal exploring (not an identical route):
+
+   | | before | after |
+   | --- | --- | --- |
+   | stutters (frame > 2x median) | 35 / min | 10.5 / min |
+   | freezes > 100 ms | 9.1 / min | 2.1 / min |
+   | 1 % low / 0.1 % low | 11.5 / 3.5 fps | 25.3 / 7.6 fps |
+   | 99th percentile frame | 31.7 ms | 21.3 ms |
+
+   The "after" run still paid for memory swapped out before the fix, so a fresh start does better.
+8. **Fractional scaling (Cinnamon, X11).** At 125 % Cinnamon draws the whole screen at 3072x1728 and shrinks it
+   to the 1080p panel. Unlike Windows (where 125 % is only a DPI setting), a fullscreen game is part of that
+   picture: the 1080p frame is stretched to 3072x1728 by Wine, copied from the NVIDIA to the Intel GPU at 2.5x the
+   size and shrunk back. The game still says 1080p, but every frame is scaled twice (softer, more GPU work and
+   latency). [`scripts/display-scale.sh`](scripts/display-scale.sh) switches to 100 % while the game runs and back
+   when Genshin and its launcher have exited (the launch script does it; `GENSHIN_KEEP_SCALING=1` skips it). It
+   doesn't save anything to `~/.config/cinnamon-monitors.xml`. Single monitor only.
+9. **Game on an NTFS drive: use the kernel's `ntfs3` driver** instead of ntfs-3g (FUSE, one userspace process).
+   Same speed for one reader, but with 8 parallel readers (how the game streams assets) on the same NVMe:
+   ntfs3 601 MB/s vs ntfs-3g 256 MB/s. Linux Mint blacklists ntfs3 (`/usr/lib/modprobe.d/mint-blacklist-ntfs3.conf`,
+   because it refuses NTFS volumes Windows left dirty), so load it explicitly and keep udisks (USB drives etc.)
+   on ntfs-3g:
+   ```sh
+   echo ntfs3 | sudo tee /etc/modules-load.d/ntfs3.conf
+   printf '[defaults]\nntfs_drivers=ntfs\n' | sudo tee /etc/udisks2/mount_options.conf
+   # /etc/fstab: change the games drive's type from ntfs-3g to ntfs3 (same options)
+   ```
+   If it ever won't mount ("volume is dirty"), turn off Windows Fast Startup, or run `chkdsk /f` on it from
+   Windows; `sudo ntfsfix -d /dev/<partition>` clears the flag from Linux.
+10. **Measure it yourself:** [`scripts/perf-monitor.sh`](scripts/perf-monitor.sh) `[seconds]` while playing prints
+    FPS, 1 % / 0.1 % lows and stutters, and compares stutter seconds with smooth ones (CPU temperature and clock,
+    throttling, page faults, disk reads, swap-ins). It doesn't touch the game: it times DXVK's `dxvk-submit`
+    thread, which sleeps once per frame, from the kernel's scheduler events (needs `perf` and sudo).
+
+Not fixable from outside the game: its main thread spins in a wait loop that under Wine costs ~100k wineserver
+round trips a second (~65 % of a core, plus ~34 % in wineserver), which is cheap on Windows. It doesn't limit FPS
+at 60, but it adds CPU heat.
 
 ## Risk — please read
 
