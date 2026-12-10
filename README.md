@@ -230,10 +230,13 @@ Also make sure no custom early-boot service is ordered `After=local-fs.target` *
    - **`MemoryLow` on the game's cgroup**: the kernel reclaims from everything else (browser, Discord, caches)
      before touching the game's memory, file cache included. `genshin-tuning.service` (item 11) sets it on the
      game's cgroup whenever the game starts, however it was started. The kernel caps a cgroup's protection at its
-     parents' protection and those default to 0, so the first attempt did **nothing**; `setup.sh` gives
-     `user.slice`, `user-<uid>.slice`, `user@<uid>.service` and the user's `app.slice` the same `MemoryLow`
-     through systemd drop-ins: half of RAM or RAM minus 5 GB, whichever is more (10 GB on 16 GB; the game grew to
-     ~7.5 GB with its cached asset files, past a first 7 GB limit). Check that it works:
+     parents' protection and those default to 0, so the first attempt did **nothing**; the service also gives
+     every parent (`app.slice`, `user@<uid>.service`, `user-<uid>.slice`, `user.slice`) the same `MemoryLow`,
+     **only while the game runs**. (Permanent protection on the parents, as an earlier version did with drop-ins,
+     goes to whatever else runs in them when the game doesn't: the browser and Discord stayed in RAM while After
+     Effects, in the desktop session's cgroup, had 5 GB swapped out.) Size: half of RAM or RAM minus 5 GB,
+     whichever is more (10 GB on 16 GB; the game grew to ~7.5 GB with its cached asset files, past a first 7 GB
+     limit). Check that it works:
      `grep low /sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/app.slice/app-heroic-*.scope/memory.events`
      counts the times reclaim skipped the game.
    - **`vm.watermark_scale_factor=200`** (`/etc/sysctl.d/99-genshin-reclaim.conf`): background reclaim (kswapd)

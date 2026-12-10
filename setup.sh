@@ -5,7 +5,7 @@
 #   3. NTSync kernel module, loaded now and at every boot
 #   4. Cinnamon: fullscreen games bypass the compositor; bigger NVIDIA shader cache;
 #      zram compressed swap + swappiness (keeps the game out of disk swap); earlier background reclaim and
-#      MemoryLow for the game's cgroup (keeps the game's own memory out of swap); "performance" power profile
+#      genshin-tuning service (CPU cap + memory protection while the game runs); "performance" power profile
 #   5. the Genshin entry in Heroic's per-game settings: dwproton + the environment variables
 #      (only once the game is installed in Heroic, so run this again after installing it)
 #   6. "Genshin Impact" in the menu and on the desktop, with the game's icon, starting it through
@@ -122,32 +122,27 @@ if [[ ! -f /etc/sysctl.d/99-genshin-reclaim.conf ]]; then
     sudo sysctl -q -w vm.watermark_scale_factor=200
     say "vm.watermark_scale_factor: 200 (background reclaim starts earlier, now and at every boot)"
 fi
-# memory.low on the game's cgroup (set by genshin-tuning below) only counts if every parent cgroup has at least
-# that much protection too; they all default to 0. Half of RAM or RAM minus 5 GB, whichever is more (the game
-# grew to ~7.5 GB with its cached asset files on a 16 GB laptop).
-mem_low=$(awk '/MemTotal/{t=$2/1048576; h=t/2; r=t-5; print int(h > r ? h : r) "G"}' /proc/meminfo)
-memlow_conf() { printf '# Genshin: let the game cgroup'"'"'s memory.low take effect (genshin-7.1-linux-fix)\n[%s]\nMemoryLow=%s\n' "$1" "$mem_low"; }
-if ! grep -qs "MemoryLow=$mem_low" /etc/systemd/system/user@.service.d/50-genshin-memory.conf; then
-    for unit in user.slice:Slice user-.slice:Slice user@.service:Service; do
-        sudo mkdir -p "/etc/systemd/system/${unit%%:*}.d"
-        memlow_conf "${unit##*:}" | sudo tee "/etc/systemd/system/${unit%%:*}.d/50-genshin-memory.conf" >/dev/null
-    done
+# An earlier version gave the user's cgroups MemoryLow permanently; that protected whatever else ran in them
+# (browser, Discord) and left After Effects (desktop session cgroup) to be swapped. genshin-tuning now sets it
+# only while the game runs, so remove the old drop-ins.
+old_dropins=(/etc/systemd/system/user.slice.d/50-genshin-memory.conf /etc/systemd/system/user-.slice.d/50-genshin-memory.conf
+             /etc/systemd/system/user@.service.d/50-genshin-memory.conf)
+if ls "${old_dropins[@]}" >/dev/null 2>&1; then
+    sudo rm -f "${old_dropins[@]}"
     sudo systemctl daemon-reload
-    sudo systemctl set-property --runtime user.slice MemoryLow="$mem_low"
-    sudo systemctl set-property --runtime "user-$(id -u).slice" MemoryLow="$mem_low"
-    sudo systemctl set-property --runtime "user@$(id -u).service" MemoryLow="$mem_low"
-    say "Memory protection for the game's cgroup: $mem_low (system part)"
+    for unit in user.slice "user-$(id -u).slice" "user@$(id -u).service"; do
+        sudo systemctl set-property --runtime "$unit" MemoryLow=0
+    done
+    say "Removed the old permanent memory protection (genshin-tuning protects the game while it runs)"
 fi
-user_units=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user
-if ! grep -qs "MemoryLow=$mem_low" "$user_units/app.slice.d/50-genshin-memory.conf"; then
-    mkdir -p "$user_units/app.slice.d"
-    memlow_conf Slice > "$user_units/app.slice.d/50-genshin-memory.conf"
+old_user_dropin=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/app.slice.d/50-genshin-memory.conf
+if [[ -f $old_user_dropin ]]; then
+    rm -f "$old_user_dropin"
     systemctl --user daemon-reload
-    systemctl --user set-property --runtime app.slice MemoryLow="$mem_low"
-    say "Memory protection for the game's cgroup: $mem_low (user part)"
+    systemctl --user set-property --runtime app.slice MemoryLow=0
 fi
-# While the game runs: CPU turbo capped (stops the 100 °C boost/throttle cycle) and MemoryLow on the game's cgroup,
-# whichever way it was started. Settings: /etc/default/genshin-tuning
+# While the game runs: CPU turbo capped (stops the 100 °C boost/throttle cycle) and MemoryLow on the game's cgroup
+# and its parents, whichever way it was started; both undone when it exits. Settings: /etc/default/genshin-tuning
 if ! cmp -s system/genshin-tuning.sh /usr/local/sbin/genshin-tuning ||
     ! cmp -s system/genshin-tuning.service /etc/systemd/system/genshin-tuning.service; then
     sudo install -m755 system/genshin-tuning.sh /usr/local/sbin/genshin-tuning
