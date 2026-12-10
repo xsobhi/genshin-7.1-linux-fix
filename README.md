@@ -25,7 +25,8 @@ Steam, Steam's Proton, or the After Effects Wine from [after-effects-linux](http
    ./setup.sh
    ```
    It installs Heroic (if missing), downloads the latest dwproton into Heroic's Proton folder (checksum
-   verified), turns on NTSync, and sets the Cinnamon, NVIDIA shader-cache, zram swap and power-profile tweaks. It asks for your
+   verified), turns on NTSync, sets the Cinnamon, NVIDIA shader-cache, zram swap, memory and power-profile tweaks, and installs
+   `genshin-tuning.service` (CPU turbo cap and memory protection while the game runs). It asks for your
    password once (Heroic, NTSync and zram).
    Use a specific dwproton with `DWPROTON_VERSION=dwproton-11.0-13 ./setup.sh`.
 3. **Open Heroic**, sign in to your **Epic Games** account (*Log in* → Epic Games), find **Genshin Impact** in
@@ -227,11 +228,12 @@ Also make sure no custom early-boot service is ordered `After=local-fs.target` *
    12x the swap-ins and 25x the direct reclaim of smooth seconds; shader compiles explained only a few bursts.
    Two fixes, both in `setup.sh`:
    - **`MemoryLow` on the game's cgroup**: the kernel reclaims from everything else (browser, Discord, caches)
-     before touching the game's memory, file cache included. [`scripts/protect-game-memory.sh`](scripts/protect-game-memory.sh)
-     sets it on the game's systemd scope once it starts (the launch script runs it). The kernel caps a cgroup's
-     protection at its parents' protection and those default to 0, so the first attempt did **nothing**;
-     `setup.sh` gives `user.slice`, `user-<uid>.slice`, `user@<uid>.service` and the user's `app.slice` the same
-     `MemoryLow` (half of RAM, at most 8 GB) through systemd drop-ins. Check that it works:
+     before touching the game's memory, file cache included. `genshin-tuning.service` (item 11) sets it on the
+     game's cgroup whenever the game starts, however it was started. The kernel caps a cgroup's protection at its
+     parents' protection and those default to 0, so the first attempt did **nothing**; `setup.sh` gives
+     `user.slice`, `user-<uid>.slice`, `user@<uid>.service` and the user's `app.slice` the same `MemoryLow`
+     through systemd drop-ins: half of RAM or RAM minus 5 GB, whichever is more (10 GB on 16 GB; the game grew to
+     ~7.5 GB with its cached asset files, past a first 7 GB limit). Check that it works:
      `grep low /sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/app.slice/app-heroic-*.scope/memory.events`
      counts the times reclaim skipped the game.
    - **`vm.watermark_scale_factor=200`** (`/etc/sysctl.d/99-genshin-reclaim.conf`): background reclaim (kswapd)
@@ -274,10 +276,32 @@ Also make sure no custom early-boot service is ordered `After=local-fs.target` *
     FPS, 1 % / 0.1 % lows and stutters, and compares stutter seconds with smooth ones (CPU temperature and clock,
     throttling, page faults, disk reads, swap-ins). It doesn't touch the game: it times DXVK's `dxvk-submit`
     thread, which sleeps once per frame, from the kernel's scheduler events (needs `perf` and sudo).
+11. **Cap the CPU's turbo while playing (the biggest single fix on this laptop).** Uncapped, the i7-13620H boosted
+    to 4.7–4.9 GHz, reached 100 °C within moments and was throttled ~75 times a second (avg 88 °C); each clock drop
+    was a stutter, even with no swapping. Capped at 80 % (`intel_pstate/max_perf_pct`, ~3.9 GHz max) it stayed at
+    ~60 °C with no throttling. Same session, 5 minutes each:
 
-Not fixable from outside the game: its main thread spins in a wait loop that under Wine costs ~100k wineserver
-round trips a second (~65 % of a core, plus ~34 % in wineserver), which is cheap on Windows. It doesn't limit FPS
-at 60, but it adds CPU heat.
+    | | uncapped | capped at 80 % |
+    | --- | --- | --- |
+    | stutters (frame > 2x median) | 35 / min | 8.4 / min |
+    | freezes > 100 ms | 44 | 2 |
+    | 1 % low / 0.1 % low | 11.4 / 3.7 fps | 30.6 / 11.2 fps |
+    | 99th percentile frame | 32.5 ms | 19.1 ms |
+    | average | 60.1 fps | 61.3 fps |
+    | CPU temperature | 87.9 °C | 59.6 °C |
+
+    The GPU (~40 % busy) is never the limit at 60 FPS, so nothing is lost. [`system/genshin-tuning.sh`](system/genshin-tuning.sh)
+    (installed by `setup.sh` as `genshin-tuning.service`) watches for `GenshinImpact.exe`, caps the CPU and sets the
+    game's `MemoryLow` when it appears, and restores the CPU when it exits, whether the game was started from the
+    desktop icon, Heroic or HoYoPlay. Settings in `/etc/default/genshin-tuning`: `GENSHIN_CPU_MAX_PERF=80`
+    (100 = off), `GENSHIN_MEMORY_LOW=10G` (0 = off). Other cpufreq drivers (AMD) get the same cap through
+    `scaling_max_freq`. Log: `journalctl -u genshin-tuning`.
+
+Not fixed yet: the game's main thread waits in a loop of alertable sleeps (`SleepEx(…, TRUE)` → `NtDelayExecution`,
+~50 % of the thread's time). Under Wine every alertable sleep is a wineserver round trip (NTSync doesn't cover it),
+~100k a second: ~65 % of a core plus ~34 % in wineserver, where Windows spends almost nothing. It doesn't limit
+FPS at 60, but it adds CPU heat. To try: let DXVK limit the frame rate (`DXVK_FRAME_RATE=60`) with a higher
+in-game cap, so the game blocks in present instead of sleeping in that loop.
 
 ## Risk — please read
 

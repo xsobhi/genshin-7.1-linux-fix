@@ -47,5 +47,4 @@ if [ -z "$GENSHIN_KEEP_SCALING" ] && "$HERE/display-scale.sh" off; then
 fi
 sleep 3
 xdg-open "$URL"
-# keep the game's memory out of swap once it's running (see scripts/protect-game-memory.sh)
-setsid "$HERE/protect-game-memory.sh" >/dev/null 2>&1 < /dev/null &
+# (CPU cap and memory protection while the game runs: genshin-tuning.service, installed by setup.sh)

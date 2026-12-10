@@ -122,9 +122,10 @@ if [[ ! -f /etc/sysctl.d/99-genshin-reclaim.conf ]]; then
     sudo sysctl -q -w vm.watermark_scale_factor=200
     say "vm.watermark_scale_factor: 200 (background reclaim starts earlier, now and at every boot)"
 fi
-# memory.low on the game's cgroup (scripts/protect-game-memory.sh, run by the launch script) only counts if every
-# parent cgroup has at least that much protection too; they all default to 0. Half of RAM, at most 8 GB.
-mem_low=$(awk '/MemTotal/{h=int($2/1024/1024/2); print (h < 8 ? h : 8) "G"}' /proc/meminfo)
+# memory.low on the game's cgroup (set by genshin-tuning below) only counts if every parent cgroup has at least
+# that much protection too; they all default to 0. Half of RAM or RAM minus 5 GB, whichever is more (the game
+# grew to ~7.5 GB with its cached asset files on a 16 GB laptop).
+mem_low=$(awk '/MemTotal/{t=$2/1048576; h=t/2; r=t-5; print int(h > r ? h : r) "G"}' /proc/meminfo)
 memlow_conf() { printf '# Genshin: let the game cgroup'"'"'s memory.low take effect (genshin-7.1-linux-fix)\n[%s]\nMemoryLow=%s\n' "$1" "$mem_low"; }
 if ! grep -qs "MemoryLow=$mem_low" /etc/systemd/system/user@.service.d/50-genshin-memory.conf; then
     for unit in user.slice:Slice user-.slice:Slice user@.service:Service; do
@@ -144,6 +145,17 @@ if ! grep -qs "MemoryLow=$mem_low" "$user_units/app.slice.d/50-genshin-memory.co
     systemctl --user daemon-reload
     systemctl --user set-property --runtime app.slice MemoryLow="$mem_low"
     say "Memory protection for the game's cgroup: $mem_low (user part)"
+fi
+# While the game runs: CPU turbo capped (stops the 100 °C boost/throttle cycle) and MemoryLow on the game's cgroup,
+# whichever way it was started. Settings: /etc/default/genshin-tuning
+if ! cmp -s system/genshin-tuning.sh /usr/local/sbin/genshin-tuning ||
+    ! cmp -s system/genshin-tuning.service /etc/systemd/system/genshin-tuning.service; then
+    sudo install -m755 system/genshin-tuning.sh /usr/local/sbin/genshin-tuning
+    sudo install -m644 system/genshin-tuning.service /etc/systemd/system/genshin-tuning.service
+    sudo systemctl daemon-reload
+    sudo systemctl enable genshin-tuning.service
+    sudo systemctl restart genshin-tuning.service
+    say "genshin-tuning: CPU capped at 80 % and the game's memory protected while it runs"
 fi
 if modinfo zram >/dev/null 2>&1 && ! cmp -s system/zram-swap.service /etc/systemd/system/zram-swap.service; then
     sudo install -m644 system/zram-swap.service /etc/systemd/system/zram-swap.service

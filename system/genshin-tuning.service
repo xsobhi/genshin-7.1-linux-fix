@@ -1,0 +1,9 @@
+[Unit]
+Description=Genshin Impact: cap CPU turbo and protect the game's memory while it runs
+
+[Service]
+ExecStart=/usr/local/sbin/genshin-tuning
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
