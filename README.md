@@ -257,12 +257,16 @@ Also make sure no custom early-boot service is ordered `After=local-fs.target` *
 9. **Game on an NTFS drive: use the kernel's `ntfs3` driver** instead of ntfs-3g (FUSE, one userspace process).
    Same speed for one reader, but with 8 parallel readers (how the game streams assets) on the same NVMe:
    ntfs3 601 MB/s vs ntfs-3g 256 MB/s. Linux Mint blacklists ntfs3 (`/usr/lib/modprobe.d/mint-blacklist-ntfs3.conf`,
-   because it refuses NTFS volumes Windows left dirty), so load it explicitly and keep udisks (USB drives etc.)
-   on ntfs-3g:
+   because it refuses NTFS volumes Windows left dirty). `/etc/modules-load.d` does **not** work for it
+   (systemd-modules-load honours the blacklist: `Module 'ntfs3' is deny-listed`, and the drive won't mount after
+   a reboot), but `modprobe ntfs3` by name does. So a small service loads it right before the games drive is
+   mounted, and udisks (USB drives etc.) stays on ntfs-3g:
    ```sh
-   echo ntfs3 | sudo tee /etc/modules-load.d/ntfs3.conf
+   sudo install -m644 system/load-ntfs3.service /etc/systemd/system/
    printf '[defaults]\nntfs_drivers=ntfs\n' | sudo tee /etc/udisks2/mount_options.conf
-   # /etc/fstab: change the games drive's type from ntfs-3g to ntfs3 (same options)
+   # /etc/fstab, games drive: type ntfs-3g -> ntfs3, and add x-systemd.requires=load-ntfs3.service, e.g.
+   # UUID=...  /media/you/Games  ntfs3  defaults,uid=1000,gid=1000,windows_names,nofail,x-systemd.automount,x-systemd.requires=load-ntfs3.service,x-systemd.device-timeout=30s  0  0
+   sudo systemctl daemon-reload
    ```
    If it ever won't mount ("volume is dirty"), turn off Windows Fast Startup, or run `chkdsk /f` on it from
    Windows; `sudo ntfsfix -d /dev/<partition>` clears the flag from Linux.

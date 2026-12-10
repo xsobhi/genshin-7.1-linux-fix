@@ -1,0 +1,9 @@
+[Unit]
+Description=Load the ntfs3 driver for the games drive (Mint blacklists it; loading it by name still works)
+DefaultDependencies=no
+Before=local-fs-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/sbin/modprobe ntfs3
