@@ -1,9 +1,14 @@
 [Unit]
 Description=Load the ntfs3 driver for the games drive (Mint blacklists it; loading it by name still works)
 DefaultDependencies=no
-Before=local-fs-pre.target
+Before=local-fs-pre.target sysinit.target
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/sbin/modprobe ntfs3
+
+[Install]
+# loaded at every boot: the file manager mounts the drive through udisks + mount(8), not through systemd's
+# automount, and then nothing would load the driver
+WantedBy=sysinit.target

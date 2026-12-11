@@ -1,0 +1,47 @@
+#!/bin/bash
+# mount(8) helper for fstab type "ntfs3-fallback": mount with the kernel's ntfs3 driver, and if it refuses the volume
+# (it won't mount NTFS that Windows or a crash left "dirty"), mount it with ntfs-3g instead, as before; if a crash
+# left it in a state both refuse, repair it with ntfsfix -d (see below) and mount it with ntfs3. ntfs3 is ~2.3x
+# faster than ntfs-3g with parallel reads (how the game streams assets).
+# Install: /usr/sbin/mount.ntfs3-fallback. fstab: UUID=...  /media/you/Games  ntfs3-fallback  uid=1000,gid=1000,...
+dev=$1 dir=$2
+shift 2
+opts=
+while getopts "sfnvo:t:N:" o; do [[ $o == o ]] && opts=$OPTARG; done
+# drop options meant for mount/systemd, not the drivers
+keep=()
+IFS=, read -ra all <<<"$opts"
+for o in "${all[@]}"; do
+    case $o in x-*|defaults|auto|noauto|nofail|user|users|nouser|_netdev|comment=*) ;; *) keep+=("$o") ;; esac
+done
+opts=$(IFS=,; echo "${keep[*]}")
+
+modprobe ntfs3 2>/dev/null   # blacklisted on Linux Mint for automatic loading; loading it by name works
+if mount -i -t ntfs3 ${opts:+-o "$opts"} "$dev" "$dir" 2>/dev/null; then
+    exit 0
+fi
+log() { logger -p user.warning -t ntfs3-fallback "$*"; echo "$*" >&2; }
+errfile=$(mktemp)
+trap 'rm -f "$errfile"' EXIT
+# (to a file, not $(...): on success ntfs-3g stays running as the FUSE daemon and could keep a pipe open)
+ntfs-3g "$dev" "$dir" ${opts:+-o "$opts"} 2>"$errfile"; rc=$?
+err=$(<"$errfile")
+if (( rc == 0 )); then
+    log "ntfs3 refused $dev (marked dirty): mounted with ntfs-3g instead. Fix: sudo ntfsfix -d $dev while it's unmounted, or chkdsk /f in Windows"
+    exit 0
+fi
+# A crash or power loss while ntfs3 had the volume mounted leaves it dirty *and* with the $Volume record (MFT
+# record 3) out of sync with its mirror, which ntfs-3g refuses too. ntfsfix -d syncs the mirror and clears the dirty
+# flag, but it also empties the NTFS journal, so never do it when Windows left the volume hibernated (Fast Startup):
+# its unsaved changes would be lost. Set NTFS3_FALLBACK_AUTOFIX=0 in /etc/default/ntfs3-fallback to never repair.
+NTFS3_FALLBACK_AUTOFIX=1
+# shellcheck source=/dev/null
+[[ -r /etc/default/ntfs3-fallback ]] && . /etc/default/ntfs3-fallback
+if [[ $NTFS3_FALLBACK_AUTOFIX == 1 && $err == *'$MFTMirr does not match $MFT'* ]] &&
+    ! grep -qiE 'hibernat|unclean|cache' <<<"$err"; then
+    log "$dev: ntfs3 and ntfs-3g refused it (left dirty by a crash or power loss while mounted): running ntfsfix -d"
+    ntfsfix -d "$dev" 2>&1 | logger -t ntfs3-fallback
+    mount -i -t ntfs3 ${opts:+-o "$opts"} "$dev" "$dir" && { log "$dev repaired and mounted with ntfs3"; exit 0; }
+fi
+log "could not mount $dev: $err"
+exit 32

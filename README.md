@@ -261,20 +261,34 @@ Also make sure no custom early-boot service is ordered `After=local-fs.target` *
    doesn't save anything to `~/.config/cinnamon-monitors.xml`. Single monitor only.
 9. **Game on an NTFS drive: use the kernel's `ntfs3` driver** instead of ntfs-3g (FUSE, one userspace process).
    Same speed for one reader, but with 8 parallel readers (how the game streams assets) on the same NVMe:
-   ntfs3 601 MB/s vs ntfs-3g 256 MB/s. Linux Mint blacklists ntfs3 (`/usr/lib/modprobe.d/mint-blacklist-ntfs3.conf`,
-   because it refuses NTFS volumes Windows left dirty). `/etc/modules-load.d` does **not** work for it
-   (systemd-modules-load honours the blacklist: `Module 'ntfs3' is deny-listed`, and the drive won't mount after
-   a reboot), but `modprobe ntfs3` by name does. So a small service loads it right before the games drive is
-   mounted, and udisks (USB drives etc.) stays on ntfs-3g:
+   ntfs3 601 MB/s vs ntfs-3g 256 MB/s. Three things to get right, all learned the hard way:
+   - **Loading it.** Linux Mint blacklists ntfs3 (`/usr/lib/modprobe.d/mint-blacklist-ntfs3.conf`), and
+     `/etc/modules-load.d` honours the blacklist (`Module 'ntfs3' is deny-listed`: the drive didn't mount after a
+     reboot), but `modprobe ntfs3` by name works. [`system/load-ntfs3.service`](system/load-ntfs3.service) does
+     that at every boot: the file manager mounts drives through udisks and `mount`, not systemd, so loading it
+     only before the systemd mount isn't enough. udisks (USB drives etc.) stays on ntfs-3g.
+   - **Dirty volumes.** ntfs3 refuses an NTFS volume marked dirty, which ntfs-3g mounts. A crash or power loss
+     while ntfs3 has it mounted is worse: the volume is left dirty *and* its `$Volume` record (MFT record 3) out
+     of sync with `$MFTMirr`, which ntfs-3g refuses too ("`$MFTMirr does not match $MFT (record 3)`"); after one
+     hard power-off the games drive mounted with neither. [`system/mount.ntfs3-fallback`](system/mount.ntfs3-fallback)
+     is a `mount` helper for the fstab type `ntfs3-fallback`: ntfs3 first; if it refuses, ntfs-3g; if both refuse
+     with that mirror mismatch, `ntfsfix -d` (syncs the mirror, clears the flag) and ntfs3 again. Every fallback
+     and repair is logged: `journalctl -t ntfs3-fallback`. `ntfsfix -d` also empties the NTFS journal, so the
+     helper never repairs a volume Windows left hibernated (Fast Startup); with Windows on the same machine,
+     turn Fast Startup off, or set `NTFS3_FALLBACK_AUTOFIX=0` in `/etc/default/ntfs3-fallback`. Both cases were
+     tested on an NTFS image put in those states.
+   - **Mount it at boot**, not with `x-systemd.automount`: with automount, a click in the file manager made udisks
+     and the automount race for the same directory ("Error mounting system-managed device").
    ```sh
    sudo install -m644 system/load-ntfs3.service /etc/systemd/system/
+   sudo systemctl enable load-ntfs3.service
+   sudo install -m755 system/mount.ntfs3-fallback /usr/sbin/
    printf '[defaults]\nntfs_drivers=ntfs\n' | sudo tee /etc/udisks2/mount_options.conf
-   # /etc/fstab, games drive: type ntfs-3g -> ntfs3, and add x-systemd.requires=load-ntfs3.service, e.g.
-   # UUID=...  /media/you/Games  ntfs3  defaults,uid=1000,gid=1000,windows_names,nofail,x-systemd.automount,x-systemd.requires=load-ntfs3.service,x-systemd.device-timeout=30s  0  0
+   # /etc/fstab, games drive (type ntfs3-fallback, no x-systemd.automount), e.g.
+   # UUID=...  /media/you/Games  ntfs3-fallback  defaults,uid=1000,gid=1000,windows_names,nofail,x-systemd.requires=load-ntfs3.service,x-systemd.device-timeout=30s  0  0
    sudo systemctl daemon-reload
    ```
-   If it ever won't mount ("volume is dirty"), turn off Windows Fast Startup, or run `chkdsk /f` on it from
-   Windows; `sudo ntfsfix -d /dev/<partition>` clears the flag from Linux.
+   Use the UUID in fstab, not `/dev/nvme…`: the two NVMe drives here swap names between boots.
 10. **Measure it yourself:** [`scripts/perf-monitor.sh`](scripts/perf-monitor.sh) `[seconds]` while playing prints
     FPS, 1 % / 0.1 % lows and stutters, and compares stutter seconds with smooth ones (CPU temperature and clock,
     throttling, page faults, disk reads, swap-ins). It doesn't touch the game: it times DXVK's `dxvk-submit`
